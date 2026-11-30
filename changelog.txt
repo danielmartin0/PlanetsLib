@@ -5,6 +5,7 @@ Date: ????
     - Fixed a crash in fits_surface_conditions during the data stage when a planet doesn't set a property used in an entity's surface conditions.
     - Fixed a "Too deep recursion for localised string" error when many ambient sounds used the removed `planet` field for the same planet.
     - The "corrected" notes added by PlanetsLib to a planet's or a fuel item's description no longer sometimes replace its default description.
+    - Ground-digger stack recipe variants are hidden from the bonus GUI.
 ---------------------------------------------------------------------------------------------------
 Version: 2.5.4
 Date: 2026-11-24
