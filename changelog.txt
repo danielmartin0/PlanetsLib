@@ -8,6 +8,7 @@ Date: ????
     - Ground-digger stack recipe variants are hidden from the bonus GUI.
   Optimizations:
     - The recipe productivity pass of PlanetsLib_recipe_productivity_effects builds a recipe index once in data-final-fixes, in place of one scan of all recipes per registered effect. The result is the same. In a 400-mod pack, this cut the data-final-fixes time of PlanetsLib from about 5 s to about 0.6 s.
+    - The legacy fluid box temperature check, which runs on every prototype at each data stage, no longer allocates a table and a function for each prototype.
 ---------------------------------------------------------------------------------------------------
 Version: 2.5.4
 Date: 2026-11-24
