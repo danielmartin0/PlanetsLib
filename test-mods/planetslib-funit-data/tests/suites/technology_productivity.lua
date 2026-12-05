@@ -143,6 +143,28 @@ return function(runner)
 		runner.assert(#force.effects == 0, "the forced technology should still have no effects")
 	end)
 
+	runner.test("TECH-25 automatic pass adds one effect per qualifying recipe", function()
+		support.assert_entry(runner, "technology_final", "TECH-25")
+		local tech = prototypes.technology["funit-techprod-auto-shared"]
+		runner.assert(tech, "funit-techprod-auto-shared is missing")
+		runner.assert(#tech.effects == 3, "expected 3 productivity effects, got " .. #tech.effects)
+		for _, recipe_name in ipairs({
+			"funit-techprod-recipe-single",
+			"funit-techprod-recipe-cat",
+			"funit-techprod-recipe-dup",
+		}) do
+			runner.assert(effect_for(tech, recipe_name), "missing productivity effect for " .. recipe_name)
+		end
+		runner.assert(
+			not effect_for(tech, "funit-techprod-recipe-recycling"),
+			"the default category_blacklist did not exclude the recycling recipe"
+		)
+		runner.assert(
+			not effect_for(tech, "funit-techprod-recipe-multi"),
+			"a recipe with two results got an effect without allow_multiple_results"
+		)
+	end)
+
 	runner.test("TECH-9a processed technology prototypes are present", function()
 		local purge = prototypes.technology["funit-techprod-purge"]
 		runner.assert(purge, "funit-techprod-purge is missing")

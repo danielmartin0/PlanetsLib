@@ -40,4 +40,8 @@ return function(runner)
 	runner.test("MISC-1d fuel_category note keeps the default item description", function()
 		support.assert_entry(runner, "misc_global_checks", "MISC-DATA-2")
 	end)
+
+	runner.test("MISC-1e legacy fluid box temperatures move to the machine-level fields", function()
+		support.assert_entry(runner, "misc_global_checks", "MISC-DATA-3")
+	end)
 end

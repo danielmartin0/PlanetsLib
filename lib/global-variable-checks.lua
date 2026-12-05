@@ -133,8 +133,50 @@ end
 
 
 -- Claude
+--- Prototype types whose fluid box temperature limits move to the
+--- minimum_input_temperature/maximum_input_temperature fields.
+local input_temperature_types = {
+  ["generator"] = true,
+  ["boiler"] = true,
+  ["mining-drill"] = true,
+  ["fusion-generator"] = true,
+  ["fusion-reactor"] = true,
+}
+
+-- Claude
+--- Removes the obsolete temperature fields from one fluid box and copies
+--- their values to the given fields of target.
+--- @param box any  The fluid box (ignored unless it is a table)
+--- @param target table|nil  The table that receives the temperature fields
+--- @param min_field string|nil  The field of target for minimum_temperature
+--- @param max_field string|nil  The field of target for maximum_temperature
+--- @return boolean  Whether the fluid box was modified
+local function convert_fluid_box_temperatures(box,target,min_field,max_field)
+  if type(box) ~= "table" then
+    return false
+  end
+  local minimum = box.minimum_temperature
+  local maximum = box.maximum_temperature
+  if minimum == nil and maximum == nil then
+    return false
+  end
+  --A value of zero previously meant "no limit", which is now represented by nil.
+  if target and min_field and minimum and minimum ~= 0 and target[min_field] == nil then
+    target[min_field] = minimum
+  end
+  if target and max_field and maximum and maximum ~= 0 and target[max_field] == nil then
+    target[max_field] = maximum
+  end
+  box.minimum_temperature = nil
+  box.maximum_temperature = nil
+  return true
+end
+
+-- Claude
 --- Moves the obsolete FluidBox::minimum_temperature/maximum_temperature fields
 --- to the machine-level temperature fields introduced in Factorio 2.1.22.
+--- This runs for every prototype in data.raw at each data stage, so it
+--- allocates no tables or closures.
 --- @param prototype table  Any prototype from data.raw
 --- @return boolean  Whether the prototype was modified
 local function correct_fluid_box_temperatures(prototype)
@@ -142,36 +184,8 @@ local function correct_fluid_box_temperatures(prototype)
     return false
   end
 
+  local convert = convert_fluid_box_temperatures
   local changed = false
-
-  local function convert(box,target,min_field,max_field)
-    if type(box) ~= "table" then
-      return
-    end
-    local minimum = box.minimum_temperature
-    local maximum = box.maximum_temperature
-    if minimum == nil and maximum == nil then
-      return
-    end
-    --A value of zero previously meant "no limit", which is now represented by nil.
-    if target and min_field and minimum and minimum ~= 0 and target[min_field] == nil then
-      target[min_field] = minimum
-    end
-    if target and max_field and maximum and maximum ~= 0 and target[max_field] == nil then
-      target[max_field] = maximum
-    end
-    box.minimum_temperature = nil
-    box.maximum_temperature = nil
-    changed = true
-  end
-
-  local input_temperature_types = {
-    ["generator"] = true,
-    ["boiler"] = true,
-    ["mining-drill"] = true,
-    ["fusion-generator"] = true,
-    ["fusion-reactor"] = true,
-  }
 
   local min_field
   local max_field
@@ -181,24 +195,24 @@ local function correct_fluid_box_temperatures(prototype)
   end
 
   if prototype.type == "thruster" then
-    convert(prototype.fuel_fluid_box,prototype,"minimum_fuel_temperature","maximum_fuel_temperature")
-    convert(prototype.oxidizer_fluid_box,prototype,"minimum_oxidizer_temperature","maximum_oxidizer_temperature")
+    changed = convert(prototype.fuel_fluid_box,prototype,"minimum_fuel_temperature","maximum_fuel_temperature") or changed
+    changed = convert(prototype.oxidizer_fluid_box,prototype,"minimum_oxidizer_temperature","maximum_oxidizer_temperature") or changed
   else
-    convert(prototype.fluid_box,prototype,min_field,max_field)
-    convert(prototype.input_fluid_box,prototype,min_field,max_field)
-    convert(prototype.output_fluid_box,prototype)
+    changed = convert(prototype.fluid_box,prototype,min_field,max_field) or changed
+    changed = convert(prototype.input_fluid_box,prototype,min_field,max_field) or changed
+    changed = convert(prototype.output_fluid_box,prototype) or changed
   end
 
   if type(prototype.energy_source) == "table" then
-    convert(prototype.energy_source.fluid_box,prototype.energy_source,"minimum_input_temperature","maximum_input_temperature")
-    convert(prototype.energy_source.output_fluid_box,prototype.energy_source)
+    changed = convert(prototype.energy_source.fluid_box,prototype.energy_source,"minimum_input_temperature","maximum_input_temperature") or changed
+    changed = convert(prototype.energy_source.output_fluid_box,prototype.energy_source) or changed
   end
 
   if type(prototype.fluid_boxes) == "table" then
     for _,entry in pairs(prototype.fluid_boxes) do
       if type(entry) == "table" then
-        convert(entry.fluid_box)
-        convert(entry)
+        changed = convert(entry.fluid_box) or changed
+        changed = convert(entry) or changed
       end
     end
   end

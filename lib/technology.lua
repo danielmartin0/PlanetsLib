@@ -363,9 +363,80 @@ local function xor(a, b)
 	return (a or b) and not (a and b)
 end
 
+-- A recipe category that rro.deep_equals can match against a value other than the same string:
+-- "_any" matches everything, and a function is called as a predicate.
+local function is_wildcard_category(category)
+	return type(category) ~= "string" or category == "_any"
+end
+
+---Builds the recipe index for process_technology_recipe_productivity_effects.
+---The index holds the candidate recipes of each result and of each category, in the order of
+---pairs(data.raw["recipe"]). It is valid only while no mod adds, removes or changes a recipe, so
+---build it again after any such change.
+---@return table
+function Public.build_recipe_productivity_index()
+	local all = {}
+	local by_result = {} -- by_result[result type][result name] = { recipe, ... }
+	local by_category = {} -- by_category[category] = { recipe, ... }
+	local has_wildcard = false
+
+	for _, recipe in pairs(data.raw["recipe"]) do
+		if recipe.results then
+			table.insert(all, recipe)
+
+			local seen_results = {}
+			for _, result in pairs(recipe.results) do
+				local result_type, result_name = result.type, result.name
+				if result_type and result_name then
+					local key = result_type .. "\0" .. result_name
+					if not seen_results[key] then
+						seen_results[key] = true
+						by_result[result_type] = by_result[result_type] or {}
+						local list = by_result[result_type][result_name] or {}
+						by_result[result_type][result_name] = list
+						table.insert(list, recipe)
+					end
+				end
+			end
+
+			local seen_categories = {}
+			for _, category in pairs(recipe.categories or { "crafting" }) do
+				if is_wildcard_category(category) then
+					has_wildcard = true
+				elseif not seen_categories[category] then
+					seen_categories[category] = true
+					local list = by_category[category] or {}
+					by_category[category] = list
+					table.insert(list, recipe)
+				end
+			end
+		end
+	end
+
+	return { all = all, by_result = by_result, by_category = by_category, has_wildcard = has_wildcard }
+end
+
+local empty_list = {}
+
+-- The recipes that can match one effect: a superset of the matches, in pairs(data.raw["recipe"]) order.
+local function candidate_recipes(index, effect)
+	if index.has_wildcard then
+		return index.all
+	end
+	if effect.name then
+		local by_name = index.by_result[effect.type]
+		return by_name and by_name[effect.name] or empty_list
+	end
+	if is_wildcard_category(effect.category) then
+		return index.all
+	end
+	return index.by_category[effect.category] or empty_list
+end
+
 ---@param tech table (TechnologyPrototype)
+---@param recipe_index table|nil Optional. The result of build_recipe_productivity_index(), to share one index between calls. Built on demand when absent.
 ---@author MeteorSwarm
-function Public.process_technology_recipe_productivity_effects(tech)
+function Public.process_technology_recipe_productivity_effects(tech, recipe_index)
 	if not tech.PlanetsLib_recipe_productivity_effects then
 		return
 	end
@@ -392,6 +463,14 @@ function Public.process_technology_recipe_productivity_effects(tech)
 		new_effects = {}
 	end
 
+	-- The recipes that already have an effect of this technology: skip them.
+	local recipes_with_effects = {}
+	for _, effect in pairs(new_effects) do
+		if effect.recipe ~= nil then
+			recipes_with_effects[effect.recipe] = true
+		end
+	end
+
 	local settings = tech.PlanetsLib_recipe_productivity_effects
 	for _, effect in pairs(settings.effects) do
 		local type = effect.type
@@ -411,10 +490,8 @@ function Public.process_technology_recipe_productivity_effects(tech)
 		local category_blacklist = tech.PlanetsLib_recipe_productivity_effects.category_blacklist or
 		{ "recycling" }                                                                                        --Excluded recipe categories
 
-		for _, recipe in pairs(data.raw["recipe"]) do
-			if not recipe.results then
-				goto continue
-			end
+		recipe_index = recipe_index or Public.build_recipe_productivity_index()
+		for _, recipe in ipairs(candidate_recipes(recipe_index, effect)) do
 
 			local recipe_categories = recipe.categories or { "crafting" }
 			if
@@ -460,14 +537,8 @@ function Public.process_technology_recipe_productivity_effects(tech)
 						icon = effect.icon,
 						icon_size = effect.icon_size,
 					}
-					local contains = false
-					for _, effect in pairs(new_effects) do
-						if effect.recipe == new_effect.recipe then
-							contains = true
-							break
-						end
-					end
-					if not contains then
+					if not recipes_with_effects[new_effect.recipe] then
+						recipes_with_effects[new_effect.recipe] = true
 						table.insert(new_effects, new_effect)
 					end
 					break --To stop the same recipe from being added multiple times per result item.

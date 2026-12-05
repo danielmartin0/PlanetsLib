@@ -268,4 +268,137 @@ for _, name in pairs({ "funit-fuel-plain", "funit-fuel-placed", "funit-fuel-expl
 end
 results.record("misc_global_checks", "MISC-DATA-2", fuel_desc_ok, fuel_desc_err)
 
+-- Legacy FluidBox::minimum_temperature/maximum_temperature move to the machine-level fields.
+-- The prototypes are temporary data.raw entries removed afterwards, so the engine never
+-- validates them and they do not leak into the loaded game.
+local FLUID_NOTE = "tooltip.fluid-box-temperatures-corrected"
+local fluid_fixtures = {}
+local created_types = {}
+local fluid_ok, fluid_err = pcall(function()
+	local function add(type_name, name, fields)
+		if not data.raw[type_name] then
+			data.raw[type_name] = {}
+			created_types[type_name] = true
+		end
+		local prototype = { type = type_name, name = name }
+		for k, v in pairs(fields) do
+			prototype[k] = v
+		end
+		data.raw[type_name][name] = prototype
+		table.insert(fluid_fixtures, { type_name, name })
+		return prototype
+	end
+
+	-- An input-temperature type: both limits move to the input fields. A zero limit meant
+	-- "no limit" and is dropped, and an existing machine-level value is kept.
+	local generator = add("generator", "funit-fluid-temp-generator", {
+		fluid_box = { volume = 10, minimum_temperature = 15, maximum_temperature = 0 },
+		maximum_input_temperature = 500,
+		input_fluid_box = { volume = 10, maximum_temperature = 600 },
+		output_fluid_box = { volume = 10, minimum_temperature = 20 },
+	})
+	-- A thruster: the fuel and oxidizer boxes move to their own fields.
+	local thruster = add("thruster", "funit-fluid-temp-thruster", {
+		fuel_fluid_box = { volume = 10, minimum_temperature = 5, maximum_temperature = 50 },
+		oxidizer_fluid_box = { volume = 10, maximum_temperature = 70 },
+		localised_description = { "item-description.science" },
+	})
+	-- A fluid energy source: its fluid box moves to the energy source's input fields.
+	local boiler = add("boiler", "funit-fluid-temp-boiler", {
+		energy_source = {
+			type = "fluid",
+			fluid_box = { volume = 10, minimum_temperature = 100, maximum_temperature = 200 },
+			output_fluid_box = { volume = 10, maximum_temperature = 300 },
+		},
+	})
+	-- Each input-temperature type moves fluid_box limits to minimum_input_temperature.
+	local input_types = { "generator", "boiler", "mining-drill", "fusion-generator", "fusion-reactor" }
+	local input_prototypes = {}
+	for _, type_name in ipairs(input_types) do
+		input_prototypes[type_name] = add(type_name, "funit-fluid-temp-input-" .. type_name, {
+			fluid_box = { volume = 10, minimum_temperature = 7 },
+		})
+	end
+	-- Another type: the limits are removed and nothing gets them. Each fluid_boxes shape gets
+	-- its own prototype, so each one has to add the note by itself.
+	local assembler = add("assembling-machine", "funit-fluid-temp-assembler", {
+		fluid_box = { volume = 10, minimum_temperature = 30 },
+	})
+	local boxes_direct = add("assembling-machine", "funit-fluid-temp-boxes-direct", {
+		fluid_boxes = { { volume = 10, maximum_temperature = 40 } },
+	})
+	local boxes_nested = add("assembling-machine", "funit-fluid-temp-boxes-nested", {
+		fluid_boxes = { { fluid_box = { volume = 10, minimum_temperature = 50 } } },
+	})
+	-- A prototype without legacy fields gets no note.
+	local untouched = add("assembling-machine", "funit-fluid-temp-untouched", {
+		fluid_box = { volume = 10 },
+		fluid_boxes = { { volume = 10 } },
+	})
+
+	PlanetsLib.check_global_variables()
+	-- A second pass finds nothing left to correct and adds no second note.
+	PlanetsLib.check_global_variables()
+
+	local function assert_no_legacy(box, label)
+		assert(box.minimum_temperature == nil and box.maximum_temperature == nil, label .. ": legacy fields remain")
+	end
+	local function assert_noted(prototype, inner)
+		local description = prototype.localised_description
+		assert(description and description[1] == "", prototype.name .. ": no wrapped description was set")
+		assert(same_localised_string(description[2], inner), prototype.name .. ": the description was not preserved")
+		assert(
+			same_localised_string(description[3], { FLUID_NOTE }),
+			prototype.name .. ": the correction note is missing"
+		)
+		assert(count_key(description, FLUID_NOTE) == 1, prototype.name .. ": the note must appear exactly once")
+	end
+
+	assert(generator.minimum_input_temperature == 15, "generator: minimum_input_temperature was not set")
+	assert(generator.maximum_input_temperature == 500, "generator: an existing maximum_input_temperature was replaced")
+	assert_no_legacy(generator.fluid_box, "generator fluid_box")
+	assert_no_legacy(generator.input_fluid_box, "generator input_fluid_box")
+	assert_no_legacy(generator.output_fluid_box, "generator output_fluid_box")
+	assert_noted(generator, "")
+
+	assert(thruster.minimum_fuel_temperature == 5, "thruster: minimum_fuel_temperature was not set")
+	assert(thruster.maximum_fuel_temperature == 50, "thruster: maximum_fuel_temperature was not set")
+	assert(thruster.minimum_oxidizer_temperature == nil, "thruster: minimum_oxidizer_temperature was invented")
+	assert(thruster.maximum_oxidizer_temperature == 70, "thruster: maximum_oxidizer_temperature was not set")
+	assert_no_legacy(thruster.fuel_fluid_box, "thruster fuel_fluid_box")
+	assert_no_legacy(thruster.oxidizer_fluid_box, "thruster oxidizer_fluid_box")
+	assert_noted(thruster, { "item-description.science" })
+
+	local source = boiler.energy_source
+	assert(source.minimum_input_temperature == 100, "boiler: energy_source minimum_input_temperature was not set")
+	assert(source.maximum_input_temperature == 200, "boiler: energy_source maximum_input_temperature was not set")
+	assert(source.maximum_temperature == nil, "boiler: the output box limit was copied to the energy source")
+	assert_no_legacy(source.fluid_box, "boiler energy_source.fluid_box")
+	assert_no_legacy(source.output_fluid_box, "boiler energy_source.output_fluid_box")
+	assert_noted(boiler, "")
+
+	for type_name, prototype in pairs(input_prototypes) do
+		assert(prototype.minimum_input_temperature == 7, type_name .. ": minimum_input_temperature was not set")
+		assert_no_legacy(prototype.fluid_box, type_name .. " fluid_box")
+		assert_noted(prototype, "")
+	end
+
+	assert(assembler.minimum_input_temperature == nil, "assembler: got an input temperature field")
+	assert_no_legacy(assembler.fluid_box, "assembler fluid_box")
+	assert_noted(assembler, "")
+	assert_no_legacy(boxes_direct.fluid_boxes[1], "fluid_boxes[1]")
+	assert_noted(boxes_direct, "")
+	assert_no_legacy(boxes_nested.fluid_boxes[1].fluid_box, "fluid_boxes[1].fluid_box")
+	assert_noted(boxes_nested, "")
+
+	assert(untouched.localised_description == nil, "untouched: a note was added without a correction")
+end)
+for _, fixture in ipairs(fluid_fixtures) do
+	data.raw[fixture[1]][fixture[2]] = nil
+end
+for type_name in pairs(created_types) do
+	data.raw[type_name] = nil
+end
+results.record("misc_global_checks", "MISC-DATA-3", fluid_ok, fluid_err)
+
 return true

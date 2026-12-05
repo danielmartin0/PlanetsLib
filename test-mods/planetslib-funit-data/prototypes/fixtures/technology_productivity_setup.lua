@@ -187,6 +187,18 @@ local setup_ok, setup_err = pcall(function()
 		force_do_not_excise = true,
 		effects = { { type = "item", name = "funit-techprod-g", change = 0.1 } },
 	})
+
+	-- A second configured technology in the same automatic pass, with an
+	-- identical effect registered twice, a category effect and a result
+	-- produced by recipes that do and do not qualify. Checked by TECH-25.
+	make_tech("funit-techprod-auto-shared", {}, {
+		effects = {
+			{ type = "item", name = "funit-techprod-a", change = 0.1 },
+			{ type = "item", name = "funit-techprod-a", change = 0.1 },
+			{ category = "funit-techprod-cat", change = 0.2 },
+			{ type = "item", name = "funit-techprod-b", change = 0.3 },
+		},
+	})
 end)
 results.record(SUITE, "TECH-9-setup", setup_ok, setup_err)
 
