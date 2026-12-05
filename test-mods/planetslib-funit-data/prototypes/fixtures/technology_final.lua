@@ -131,4 +131,35 @@ ok, err = pcall(function()
 end)
 results.record(SUITE, "TECH-24", ok, err)
 
+-- TECH-25: a technology with duplicate, category and name effects in the
+-- automatic pass gets one effect per qualifying recipe and none for the others.
+ok, err = pcall(function()
+	local tech = data.raw.technology["funit-techprod-auto-shared"]
+	assert(tech, "funit-techprod-auto-shared is missing")
+	local expected = {
+		["funit-techprod-recipe-single"] = 0.1, -- from the duplicate name effect
+		["funit-techprod-recipe-cat"] = 0.2, -- from the category effect
+		["funit-techprod-recipe-dup"] = 0.3, -- two results with one name count as one
+	}
+	local seen = {}
+	for _, effect in ipairs(tech.effects) do
+		assert(effect.type == "change-recipe-productivity", "unexpected effect type " .. tostring(effect.type))
+		assert(expected[effect.recipe], "unexpected productivity effect for " .. tostring(effect.recipe))
+		assert(not seen[effect.recipe], "duplicate productivity effect for " .. effect.recipe)
+		assert(
+			effect.change == expected[effect.recipe],
+			"wrong change for " .. effect.recipe .. ": " .. tostring(effect.change)
+		)
+		seen[effect.recipe] = true
+	end
+	for recipe_name in pairs(expected) do
+		assert(seen[recipe_name], "missing productivity effect for " .. recipe_name)
+	end
+	assert(
+		tech.PlanetsLib_recipe_productivity_effects == nil,
+		"the input field must be cleared after processing"
+	)
+end)
+results.record(SUITE, "TECH-25", ok, err)
+
 return true
