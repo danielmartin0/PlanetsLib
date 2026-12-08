@@ -1,0 +1,240 @@
+# Posts (and clears) the version-check failure comment on pull requests.
+#
+# This is a separate workflow because version.yml runs on `pull_request`,
+# where a pull request from a fork gets a read-only GITHUB_TOKEN, so it cannot
+# comment. A `workflow_run` workflow always runs from the default branch with the
+# base repository's token, which covers forked pull requests too.
+#
+# Security: no pull request code is checked out or executed here. The only
+# pull request-derived input is the `version-comment` artifact published by the
+# Version workflow, and the comment is only posted on the pull request whose
+# head commit matches the triggering run.
+
+name: Version PR comment
+
+on:
+  workflow_run:
+    workflows: [Version]
+    types: [completed]
+
+permissions:
+  contents: read
+  actions: read
+  pull-requests: write
+
+# Serialize per source branch so two runs cannot interleave create/update/delete
+# steps. `pull_requests` is empty for forked pull requests, so the head branch is
+# used instead of the pull request number. Never cancel: a cancelled run can
+# leave a half-applied comment.
+concurrency:
+  group: version-comment-${{ github.event.workflow_run.head_repository.full_name }}/${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+
+jobs:
+  comment:
+    name: Comment version-check result
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # `workflow_run.pull_requests` is often empty, including for forked pull
+      # requests, so fall back to matching the run's head repository, branch and
+      # commit against open pull requests.
+      - name: Resolve pull request
+        id: pr
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const run = context.payload.workflow_run;
+            let pull = (run.pull_requests || [])[0];
+
+            if (!pull && run.head_repository?.full_name && run.head_branch) {
+              const [headOwner] = run.head_repository.full_name.split('/');
+              const matches = await github.paginate(github.rest.pulls.list, {
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                state: 'open',
+                head: `${headOwner}:${run.head_branch}`,
+                per_page: 100,
+              });
+              pull = matches.find(
+                (candidate) => candidate.head.sha === run.head_sha,
+              );
+            }
+
+            if (!pull) {
+              core.notice(
+                `No open pull request matches ${run.head_repository?.full_name}` +
+                  `@${run.head_branch} (${run.head_sha}); nothing to comment on.`,
+              );
+              core.setOutput('pr', '');
+              return;
+            }
+
+            // The branch may have moved on since this run started. A newer run
+            // reports the current state, so a stale result must not be posted
+            // over it.
+            if (!pull.head?.sha) {
+              const { data } = await github.rest.pulls.get({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                pull_number: pull.number,
+              });
+              pull = data;
+            }
+            if (pull.head.sha !== run.head_sha) {
+              core.notice(
+                `Pull request #${pull.number} has advanced to ${pull.head.sha}; ` +
+                  `run ${run.head_sha} is stale and will not be commented on.`,
+              );
+              core.setOutput('pr', '');
+              return;
+            }
+
+            core.info(`Using pull request #${pull.number}.`);
+            core.setOutput('pr', String(pull.number));
+
+      - name: Check for a comment payload
+        id: payload
+        if: steps.pr.outputs.pr != ''
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const artifacts = await github.paginate(
+              github.rest.actions.listWorkflowRunArtifacts,
+              {
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                run_id: context.payload.workflow_run.id,
+                per_page: 100,
+              },
+            );
+            const present = artifacts.some(
+              (artifact) => artifact.name === 'version-comment',
+            );
+            core.info(
+              present
+                ? 'Found the version-comment artifact.'
+                : 'No version-comment artifact: the check did not report a result.',
+            );
+            core.setOutput('present', String(present));
+
+      - name: Download comment payload
+        if: steps.payload.outputs.present == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: version-comment
+          path: version-comment
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Post or clear the failure comment
+        if: steps.payload.outputs.present == 'true'
+        uses: actions/github-script@v7
+        env:
+          VERSION_RUN_URL: ${{ github.event.workflow_run.html_url }}
+          VERSION_PR: ${{ steps.pr.outputs.pr }}
+        with:
+          script: |
+            const fs = require('fs');
+            const path = require('path');
+
+            const marker = '<!-- version-check-summary -->';
+            const pull_number = Number(process.env.VERSION_PR);
+
+            const status = {};
+            const statusPath = path.join('version-comment', 'status.txt');
+            if (fs.existsSync(statusPath)) {
+              for (const line of fs.readFileSync(statusPath, 'utf8').split('\n')) {
+                const index = line.indexOf('=');
+                if (index > 0) {
+                  status[line.slice(0, index).trim()] = line.slice(index + 1).trim();
+                }
+              }
+            }
+            if (status.failed !== 'true' && status.failed !== 'false') {
+              core.warning(
+                `Unexpected failed=${JSON.stringify(status.failed)}; ` +
+                  'leaving any existing comment untouched.',
+              );
+              return;
+            }
+
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: pull_number,
+              per_page: 100,
+            });
+            const existing = comments.filter(
+              (comment) =>
+                comment.user?.login === 'github-actions[bot]' &&
+                comment.body?.includes(marker),
+            );
+
+            if (status.failed === 'false') {
+              for (const comment of existing) {
+                await github.rest.issues.deleteComment({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  comment_id: comment.id,
+                });
+              }
+              core.info(`Passing run; removed ${existing.length} stale comment(s).`);
+              return;
+            }
+
+            let summary = 'The version check did not produce any output.';
+            try {
+              summary =
+                fs.readFileSync(path.join('version-comment', 'version-check.log'), 'utf8').trim() ||
+                summary;
+            } catch (error) {
+              summary = `${summary}\n\n${error.message}`;
+            }
+            if (summary.length > 60000) {
+              summary = `${summary.slice(0, 60000)}\n...`;
+            }
+
+            const body = [
+              marker,
+              '### Version consistency check failed',
+              '',
+              '`info.json` and the newest `changelog.txt` entry must record the same version, and `archive.sh` must derive the release name from `info.json` instead of hard-coding one.',
+              '',
+              '```text',
+              summary,
+              '```',
+              '',
+              'Use `./bump_version.sh <minor|feature|major>` or update `info.json` and the newest `changelog.txt` entry together, then push again.',
+              '',
+              `[Workflow run](${process.env.VERSION_RUN_URL})`,
+            ].join('\n');
+
+            const [target, ...duplicates] = existing;
+            if (target) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                comment_id: target.id,
+                body,
+              });
+              core.info(`Updated comment ${target.id}.`);
+            } else {
+              const { data } = await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: pull_number,
+                body,
+              });
+              core.info(`Created comment ${data.id}.`);
+            }
+            for (const comment of duplicates) {
+              await github.rest.issues.deleteComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                comment_id: comment.id,
+              });
+            }
