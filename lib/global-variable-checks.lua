@@ -3,6 +3,25 @@ local Public = {}
 
 
 local fuel_category_warnings = {}
+local ambient_sound_warnings = {}
+
+--- Returns the localised string Factorio uses by default for an item's description,
+--- wrapped so that it resolves to an empty string when no description is defined.
+--- @param item table  Item prototype (read with rawget, as it may be mid-assignment)
+--- @return table
+local function default_item_description(item)
+  local place_result = rawget(item, "place_result")
+  local place_as_equipment_result = rawget(item, "place_as_equipment_result")
+  local key
+  if type(place_result) == "string" then
+    key = "entity-description." .. place_result
+  elseif type(place_as_equipment_result) == "string" then
+    key = "equipment-description." .. place_as_equipment_result
+  else
+    key = "item-description." .. tostring(rawget(item, "name"))
+  end
+  return {"?", {key}, ""}
+end
 
 -- Claude
 --- Combines duplicate science pack entries in an ingredients list,
@@ -202,7 +221,7 @@ function Public.check_global_variables()
             table.insert(item.fuel_categories,item.fuel_category)
             item.fuel_category = nil
             table.insert(PlanetsLib.constants.items_corrected_fuel_category,item.name)
-            item.localised_description = {"",item.localised_description or "",{"tooltip.fuel-categories-corrected"}}
+            item.localised_description = {"",item.localised_description or default_item_description(item),{"tooltip.fuel-categories-corrected"}}
             fuel_category_warnings[item.name] = true
             log("Item " .. item.name .. " using unsupported field ItemPrototype::fuel_category has been corrected. This item should be manually fixed, as this field is no longer supported by Wube as of Factorio 2.1.20.")
         end
@@ -233,7 +252,7 @@ function Public.check_global_variables()
                     rawset(t,"fuel_categories",categories)
                     if not warned then
                         warned = true
-                        rawset(t,"localised_description",{"",rawget(t,"localised_description") or "",{"tooltip.fuel-categories-corrected"}})
+                        rawset(t,"localised_description",{"",rawget(t,"localised_description") or default_item_description(t),{"tooltip.fuel-categories-corrected"}})
                         log("Item " .. tostring(t.name) .. " using unsupported field ItemPrototype::fuel_category has been corrected. This item should be manually fixed, as this field is no longer supported by Wube as of Factorio 2.1.20.")
                     end
                 elseif old_newindex then
@@ -253,8 +272,9 @@ function Public.check_global_variables()
             PlanetsLib.rro.soft_insert(sound.planets,sound.planet)
             log("Ambient sound " .. sound.name .. " using unsupported field AmbientSound::planet has been corrected. This sound should be manually fixed, as this field is no longer supported by Wube as of Factorio 2.1.13.")
             local planet = data.raw.planet[sound.planet]
-            if planet then
-                planet.localised_description = {"",planet.localised_description or "",{"tooltip.space-location-ambient-sounds-corrected"}}
+            if planet and not ambient_sound_warnings[planet.name] then
+                ambient_sound_warnings[planet.name] = true
+                planet.localised_description = {"",planet.localised_description or {"?",{"space-location-description." .. planet.name},""},{"tooltip.space-location-ambient-sounds-corrected"}}
             end
             sound.planet = nil
             

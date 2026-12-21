@@ -597,6 +597,7 @@ local function create_recipe_variant(base, name, multiplier)
 	variant.hidden = true
 	variant.enabled = true
 	variant.auto_recycle = false
+	variant.hide_from_bonus_gui = true
 	variant.localised_name = variant.localised_name or { "recipe-name." .. base.name }
 	variant.energy_required = (base.energy_required or 0.5) * multiplier
 	variant.PlanetsLib_ground_digger_stack_variant = true

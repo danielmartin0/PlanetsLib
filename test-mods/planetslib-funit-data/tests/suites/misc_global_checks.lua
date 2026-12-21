@@ -2,6 +2,8 @@
 --
 -- The corrections happen in the data stage, so the behavior is exercised by the
 -- `misc_global_checks` fixture and asserted here.
+local support = require("__planetslib-funit-data__.tests.suites.support")
+
 local RESULTS_MOD_DATA = "PlanetsLib-funit-results"
 
 local function assert_fixture_namespace(runner, suite)
@@ -29,5 +31,13 @@ return function(runner)
 				and (ingredients[1].amount or ingredients[1][2]) == 3,
 			"the summed amount did not persist to runtime"
 		)
+	end)
+
+	runner.test("MISC-1c ambient-sound note added once per planet, default description kept", function()
+		support.assert_entry(runner, "misc_global_checks", "MISC-DATA-1")
+	end)
+
+	runner.test("MISC-1d fuel_category note keeps the default item description", function()
+		support.assert_entry(runner, "misc_global_checks", "MISC-DATA-2")
 	end)
 end

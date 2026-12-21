@@ -123,4 +123,149 @@ local legacy_ok, legacy_err = pcall(function()
 end)
 results.record("misc_global_checks", "MISC-2", legacy_ok, legacy_err)
 
+-- Correction notes wrap a prototype's description. The ambient-sound note must be added only
+-- once per planet (many legacy sounds on one planet used to exceed Factorio's localised string
+-- depth limit), and a missing description must fall back to the prototype's default description
+-- (or nothing) instead of replacing it with "". The prototypes are temporary data.raw entries
+-- removed afterwards, so they do not leak into the loaded game.
+local AMBIENT_NOTE = "tooltip.space-location-ambient-sounds-corrected"
+
+local function count_key(value, key)
+	if type(value) ~= "table" then
+		return 0
+	end
+	local count = value[1] == key and 1 or 0
+	for _, child in ipairs(value) do
+		count = count + count_key(child, key)
+	end
+	return count
+end
+
+local function depth(value)
+	if type(value) ~= "table" then
+		return 0
+	end
+	local deepest = 0
+	for _, child in ipairs(value) do
+		deepest = math.max(deepest, depth(child))
+	end
+	return deepest + 1
+end
+
+local function same_localised_string(a, b)
+	if type(a) ~= "table" or type(b) ~= "table" then
+		return a == b
+	end
+	if #a ~= #b then
+		return false
+	end
+	for i = 1, #a do
+		if not same_localised_string(a[i], b[i]) then
+			return false
+		end
+	end
+	return true
+end
+
+local function add_legacy_sounds(planet_name, count, first_index)
+	for i = first_index, first_index + count - 1 do
+		data.raw["ambient-sound"]["funit-legacy-" .. planet_name .. "-" .. i] = {
+			type = "ambient-sound",
+			name = "funit-legacy-" .. planet_name .. "-" .. i,
+			planet = planet_name,
+		}
+	end
+end
+
+local function remove_legacy_sounds(planet_name, count)
+	for i = 1, count do
+		data.raw["ambient-sound"]["funit-legacy-" .. planet_name .. "-" .. i] = nil
+	end
+end
+
+local desc_ok, desc_err = pcall(function()
+	local explicit_description = { "space-location-description.nauvis" }
+	local planets = {
+		["funit-ambient-explicit"] = explicit_description,
+		["funit-ambient-default"] = false,
+	}
+	for name, description in pairs(planets) do
+		data.raw.planet[name] = { type = "planet", name = name, localised_description = description or nil }
+		add_legacy_sounds(name, 25, 1)
+	end
+
+	PlanetsLib.check_global_variables()
+
+	-- A later pass that finds more legacy sounds for the same planet adds no second note.
+	for name in pairs(planets) do
+		add_legacy_sounds(name, 3, 26)
+	end
+	PlanetsLib.check_global_variables()
+
+	for name, description in pairs(planets) do
+		local planet = data.raw.planet[name]
+		local corrected = planet.localised_description
+		assert(count_key(corrected, AMBIENT_NOTE) == 1, name .. ": the ambient-sound note must appear exactly once")
+		assert(depth(corrected) <= 4, name .. ": the description nests too deeply: " .. depth(corrected))
+
+		-- Another mod wraps the description once more; this must stay within the limit.
+		local wrapped = { "", corrected, "wrapped" }
+		assert(depth(wrapped) <= 20, name .. ": wrapping the description exceeds the localised string depth limit")
+
+		local expected_inner = description or { "?", { "space-location-description." .. name }, "" }
+		assert(
+			same_localised_string(corrected[2], expected_inner),
+			name .. ": the original or default description was not preserved"
+		)
+		for _, sound in pairs(data.raw["ambient-sound"]) do
+			assert(sound.planet ~= name, name .. ": a legacy sound kept the planet field")
+		end
+	end
+end)
+for name in pairs({ ["funit-ambient-explicit"] = true, ["funit-ambient-default"] = true }) do
+	data.raw.planet[name] = nil
+	remove_legacy_sounds(name, 28)
+end
+results.record("misc_global_checks", "MISC-DATA-1", desc_ok, desc_err)
+
+-- A fuel_category correction keeps the item's default description, for both the
+-- data-stage correction and the late-write guard installed on item prototypes.
+local fuel_desc_ok, fuel_desc_err = pcall(function()
+	local function add_item(name, fields)
+		local item = { type = "item", name = name, stack_size = 1 }
+		for k, v in pairs(fields or {}) do
+			item[k] = v
+		end
+		data.raw.item[name] = item
+		return item
+	end
+	local fuel_note = { "tooltip.fuel-categories-corrected" }
+
+	local plain = add_item("funit-fuel-plain", { fuel_category = "chemical" })
+	local placed = add_item("funit-fuel-placed", { fuel_category = "chemical", place_result = "wooden-chest" })
+	local explicit_description = { "item-description.science" }
+	local explicit = add_item("funit-fuel-explicit", { fuel_category = "chemical", localised_description = explicit_description })
+	local late = add_item("funit-fuel-late")
+
+	PlanetsLib.check_global_variables()
+	-- `late` has no fuel_category yet: now write it, as a mod would in data-final-fixes.
+	late.fuel_category = "chemical"
+
+	local function check(item, inner)
+		local description = item.localised_description
+		assert(description and description[1] == "", item.name .. ": no wrapped description was set")
+		assert(same_localised_string(description[2], inner), item.name .. ": the default description was not preserved")
+		assert(same_localised_string(description[3], fuel_note), item.name .. ": the correction note is missing")
+		assert(item.fuel_category == nil, item.name .. ": fuel_category was not removed")
+	end
+	check(plain, { "?", { "item-description.funit-fuel-plain" }, "" })
+	check(placed, { "?", { "entity-description.wooden-chest" }, "" })
+	check(explicit, explicit_description)
+	check(late, { "?", { "item-description.funit-fuel-late" }, "" })
+end)
+for _, name in pairs({ "funit-fuel-plain", "funit-fuel-placed", "funit-fuel-explicit", "funit-fuel-late" }) do
+	data.raw.item[name] = nil
+end
+results.record("misc_global_checks", "MISC-DATA-2", fuel_desc_ok, fuel_desc_err)
+
 return true
