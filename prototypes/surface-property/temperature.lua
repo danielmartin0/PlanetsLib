@@ -23,6 +23,6 @@ data:extend({
 	{
 		type = "surface-property",
 		name = "is-freezing",
-		default_value = 0,
+		default_value = 1,
 	},
 })

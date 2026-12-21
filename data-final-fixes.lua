@@ -25,7 +25,7 @@ if mods["space-age"] then
 		-- add a surface property that marks that the planet is freezing, entities need heating
 		if planet["entities_require_heating"] then
 			local properties = planet["surface_properties"] or {}
-			properties["is-freezing"] = 1
+			properties["is-freezing"] = 0
 			planet["surface_properties"] = properties
 		end
 	end

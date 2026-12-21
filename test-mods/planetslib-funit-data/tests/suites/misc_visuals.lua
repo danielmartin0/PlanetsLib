@@ -150,13 +150,13 @@ return function(runner)
 		end
 		local property = prototypes.surface_property["is-freezing"]
 		runner.assert(property, "the is-freezing surface-property is missing")
-		runner.assert(property.default_value == 0, "is-freezing should default to 0")
+		runner.assert(property.default_value == 1, "is-freezing should default to 1")
 		runner.assert(property.hidden == false, "is-freezing should be visible")
 
 		local freezing = prototypes.space_location["funit-visual-freezing"]
 		runner.assert(freezing, "funit-visual-freezing is missing")
 		runner.assert(
-			freezing.surface_properties["is-freezing"] == 1,
+			freezing.surface_properties["is-freezing"] == 0,
 			"entities_require_heating did not add is-freezing"
 		)
 
