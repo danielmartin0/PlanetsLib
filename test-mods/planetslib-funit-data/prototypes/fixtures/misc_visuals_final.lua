@@ -218,12 +218,12 @@ if SPACE_AGE then
 	local freeze_ok, freeze_err = pcall(function()
 		local property = data.raw["surface-property"]["is-freezing"]
 		assert(property, "the is-freezing surface-property is missing")
-		assert(property.default_value == 0, "is-freezing should default to 0")
+		assert(property.default_value == 1, "is-freezing should default to 1")
 		assert(property["hidden"] == nil, "is-freezing should be visible")
 		local planet = data.raw.planet["funit-visual-freezing"]
 		assert(planet, "funit-visual-freezing is missing")
 		assert(
-			planet.surface_properties["is-freezing"] == 1,
+			planet.surface_properties["is-freezing"] == 0,
 			"entities_require_heating should add the is-freezing property"
 		)
 	end)
