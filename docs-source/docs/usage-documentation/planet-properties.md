@@ -32,7 +32,7 @@ The legacy planet-string surface property (`planet-str`) and the `parent-planet-
 
 ### Air temperature/Freezing property
 
-PlanetsLib automatically adds the `is-freezing` surface property to any [[PlanetPrototype]] that [requires heating](https://lua-api.factorio.com/latest/prototypes/PlanetPrototype.html#entities_require_heating). A value of 0 means that it does not require heating for the buildings, a value of 1 means that it does. Treat it as a "boolean" or on/off value.
+PlanetsLib automatically adds the `is-freezing` surface property to any [[PlanetPrototype]] that [requires heating](https://lua-api.factorio.com/latest/prototypes/PlanetPrototype.html#entities_require_heating). A value of 1 means that it does not require heating for the buildings, a value of 0 means that it does. Treat it as a "boolean" or on/off value.
 
 Can be set to one on a planet that does not require heating, if it still has a mechanic that is built around it being cold.
 
