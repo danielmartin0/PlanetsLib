@@ -60,6 +60,10 @@ return function(runner)
 			entity.recipes[#entity.recipes + 1] = recipe
 			entity.recipe = recipe
 		end
+		entity.get_recipe = function()
+			if not entity.recipe then return nil end
+			return { name = entity.recipe, prototype = prototypes.recipe[entity.recipe] }
+		end
 		for key, value in pairs(overrides or {}) do
 			entity[key] = value
 		end
@@ -254,5 +258,48 @@ return function(runner)
 			surface_properties_lib.fits_surface_conditions(entity, {}),
 			"fits_surface_conditions should fall back to the prototype default value"
 		)
+	end)
+
+	runner.test("RP-5 a silo keeps a fitting recipe", function()
+		local multi = make_surface("funit-rocket-autolock-multi", { [MARKER] = 1 })
+		local fitting_recipe = "funit-rocket-recipe-fit-1"
+
+		local fitting = make_silo(multi, { recipe = fitting_recipe })
+		rocket_parts.on_built_rocket_silo({ entity = fitting })
+		runner.assert(fitting.recipe == fitting_recipe, "a fitting recipe was replaced")
+		runner.assert(#fitting.recipes == 0, "set_recipe was called for a fitting recipe")
+
+		local unrestricted = make_silo(multi, { recipe = "rocket-part" })
+		rocket_parts.on_built_rocket_silo({ entity = unrestricted })
+		runner.assert(unrestricted.recipe == "rocket-part", "a recipe without surface conditions was replaced")
+		runner.assert(#unrestricted.recipes == 0, "set_recipe was called for a recipe without surface conditions")
+
+		local empty = make_silo(multi)
+		rocket_parts.on_built_rocket_silo({ entity = empty })
+		runner.assert(empty.recipe == "funit-rocket-recipe-a", "an empty silo did not receive its assigned recipe")
+		runner.assert(#empty.recipes == 1, "set_recipe was not called for an empty silo")
+
+		local locked = make_silo(make_surface("funit-rocket-planet", { [MARKER] = 1 }), { recipe = fitting_recipe })
+		rocket_parts.on_built_rocket_silo({ entity = locked })
+		runner.assert(locked.recipe == "funit-rocket-recipe-a", "a locked planet kept the blueprint recipe")
+		runner.assert(locked.recipe_locked == true, "the locked planet silo was not locked")
+		runner.assert(#locked.recipes == 1, "set_recipe was not called for the locked planet silo")
+
+		local incompatible = make_silo(make_surface("funit-rocket-unlocked"), { recipe = fitting_recipe })
+		rocket_parts.on_built_rocket_silo({ entity = incompatible })
+		runner.assert(incompatible.recipe == "funit-rocket-recipe-a", "an incompatible recipe was not replaced")
+		runner.assert(#incompatible.recipes == 1, "set_recipe was not called for an incompatible recipe")
+
+		local ghost = make_silo(multi, {
+			type = "entity-ghost",
+			name = "entity-ghost",
+			ghost_type = "rocket-silo",
+			ghost_prototype = { crafting_categories = { ["rocket-building"] = true } },
+			recipe = fitting_recipe,
+		})
+		ghost.prototype = nil
+		rocket_parts.on_built_rocket_silo({ entity = ghost })
+		runner.assert(ghost.recipe == fitting_recipe, "a ghost silo's fitting recipe was replaced")
+		runner.assert(#ghost.recipes == 0, "set_recipe was called for a ghost silo's fitting recipe")
 	end)
 end
