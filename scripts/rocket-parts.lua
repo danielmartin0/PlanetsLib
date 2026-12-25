@@ -42,6 +42,13 @@ function Public.on_built_rocket_silo(event)
 
     if recipe == "_other" then return end --If planet excluded from planetlib script, do nothing, let other planet mod handle rocket part recipe assignment.
 
+    -- A silo rebuilt from a ghost or a blueprint already has a recipe. Keep it where the choice is free.
+    if not lock_silo then
+        local current = entity.get_recipe()
+        if current and (current.prototype.surface_conditions == nil
+            or surface_properties_lib.fits_surface_conditions(current.prototype, entity.surface)) then return end
+    end
+
     entity.set_recipe(recipe)
     if entity.recipe_locked == false then
         entity.recipe_locked = lock_silo
